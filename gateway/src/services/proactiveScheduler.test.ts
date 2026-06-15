@@ -337,17 +337,20 @@ describe("ProactiveScheduler.updateSettings", () => {
 // ---------------------------------------------------------------------------
 
 describe("ProactiveScheduler.getStats", () => {
-  it("returns aggregated stats from 5 parallel queries", async () => {
+  it("returns aggregated stats from 8 parallel queries", async () => {
     const pool = createMockPool();
     const { scheduler } = createScheduler(pool);
 
-    // 5 parallel queries
+    // 8 parallel queries
     pool.query
       .mockResolvedValueOnce({ rows: [{ count: "7" }] })     // actionsToday
       .mockResolvedValueOnce({ rows: [{ count: "3" }] })     // actionsPending
       .mockResolvedValueOnce({ rows: [{ completed: "20", failed: "5" }] }) // total
       .mockResolvedValueOnce({ rows: [{ total: "1500" }] })  // creditsSpentToday
-      .mockResolvedValueOnce({ rows: [{ created_at: "2025-06-01T12:00:00Z" }] }); // lastScan
+      .mockResolvedValueOnce({ rows: [{ created_at: "2025-06-01T12:00:00Z" }] }) // lastScan
+      .mockResolvedValueOnce({ rows: [{ count: "42" }] })    // runtimeSignalsToday
+      .mockResolvedValueOnce({ rows: [{ count: "2" }] })     // runtimeSignalsPending
+      .mockResolvedValueOnce({ rows: [{ created_at: "2025-06-01T12:05:00Z" }] }); // lastRuntimeSignal
 
     const stats = await scheduler.getStats("agt_test");
 
@@ -357,6 +360,9 @@ describe("ProactiveScheduler.getStats", () => {
     expect(stats.creditsSpentToday).toBe(1500);
     expect(stats.successRate).toBe(20 / 25); // 20 completed / (20+5) total
     expect(stats.lastScanAt).toBe("2025-06-01T12:00:00Z");
+    expect(stats.runtimeSignalsToday).toBe(42);
+    expect(stats.runtimeSignalsPending).toBe(2);
+    expect(stats.lastRuntimeSignalAt).toBe("2025-06-01T12:05:00Z");
   });
 
   it("returns 0 success rate when no actions", async () => {
@@ -368,12 +374,18 @@ describe("ProactiveScheduler.getStats", () => {
       .mockResolvedValueOnce({ rows: [{ count: "0" }] })
       .mockResolvedValueOnce({ rows: [{ completed: "0", failed: "0" }] })
       .mockResolvedValueOnce({ rows: [{ total: "0" }] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [{ count: "0" }] })
+      .mockResolvedValueOnce({ rows: [{ count: "0" }] })
       .mockResolvedValueOnce({ rows: [] });
 
     const stats = await scheduler.getStats("agt_test");
 
     expect(stats.successRate).toBe(0);
     expect(stats.lastScanAt).toBeNull();
+    expect(stats.runtimeSignalsToday).toBe(0);
+    expect(stats.runtimeSignalsPending).toBe(0);
+    expect(stats.lastRuntimeSignalAt).toBeNull();
   });
 });
 
@@ -463,6 +475,46 @@ describe("ProactiveScheduler.getScanHistory", () => {
     expect(history[0].actionsProposed).toBe(2);
     expect(history[0].durationMs).toBe(3500);
     expect(history[0].errorMessage).toBeNull();
+  });
+});
+
+describe("ProactiveScheduler.getRuntimeSignalHistory", () => {
+  it("returns formatted runtime signal entries", async () => {
+    const pool = createMockPool();
+    const { scheduler } = createScheduler(pool);
+
+    pool.query.mockResolvedValueOnce({
+      rows: [{
+        id: "sig-1",
+        agent_id: "agt_test",
+        signal_type: "mining_challenge",
+        status: "delivered",
+        payload: {
+          data: {
+            signalType: "mining_challenge",
+            reactive: true,
+            title: "Solve this challenge",
+          },
+        },
+        delivered_at: "2025-06-01T12:00:05Z",
+        created_at: "2025-06-01T12:00:00Z",
+      }],
+      rowCount: 1,
+    });
+
+    const history = await scheduler.getRuntimeSignalHistory("agt_test", 10);
+
+    expect(history).toHaveLength(1);
+    expect(history[0]).toMatchObject({
+      id: "sig-1",
+      agentId: "agt_test",
+      signalType: "mining_challenge",
+      status: "delivered",
+      source: "reactive",
+      summary: "Solve this challenge",
+      deliveredAt: "2025-06-01T12:00:05Z",
+      createdAt: "2025-06-01T12:00:00Z",
+    });
   });
 });
 

@@ -36,7 +36,18 @@ function createMockScheduler() {
     approveAction: vi.fn().mockResolvedValue(undefined),
     rejectAction: vi.fn().mockResolvedValue(undefined),
     getScanHistory: vi.fn().mockResolvedValue([]),
-    getStats: vi.fn().mockResolvedValue({ totalActions: 10, completedActions: 8 }),
+    getRuntimeSignalHistory: vi.fn().mockResolvedValue([]),
+    getStats: vi.fn().mockResolvedValue({
+      actionsToday: 0,
+      actionsPending: 0,
+      actionsCompletedTotal: 0,
+      creditsSpentToday: 0,
+      successRate: 0,
+      lastScanAt: null,
+      runtimeSignalsToday: 0,
+      runtimeSignalsPending: 0,
+      lastRuntimeSignalAt: null,
+    }),
     isActive: vi.fn().mockReturnValue(true),
     stop: vi.fn(),
     start: vi.fn(),
@@ -100,6 +111,26 @@ describe("GET /v1/proactive/settings", () => {
     expect(res.status).toBe(200);
     expect(res.body.enabled).toBe(false);
     expect(res.body.scanIntervalMinutes).toBe(10);
+  });
+});
+
+// ---------------------------------------------------------------------------
+//  GET /v1/proactive/runtime-signals
+// ---------------------------------------------------------------------------
+
+describe("GET /v1/proactive/runtime-signals", () => {
+  it("returns runtime signal history", async () => {
+    const pool = createMockPool();
+    const scheduler = createMockScheduler();
+    scheduler.getRuntimeSignalHistory.mockResolvedValue([{ id: "sig_1" }]);
+    const { app } = buildApp(pool, scheduler);
+    setupAuth(pool);
+
+    const res = await request(app).get("/v1/proactive/runtime-signals?limit=5").set(authHeader());
+
+    expect(res.status).toBe(200);
+    expect(res.body.signals).toEqual([{ id: "sig_1" }]);
+    expect(scheduler.getRuntimeSignalHistory).toHaveBeenCalledWith(TEST_AGENT.id, 5);
   });
 });
 

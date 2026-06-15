@@ -11,6 +11,7 @@
  * POST   /v1/proactive/signals/:id/ack       — Acknowledge a single signal
  * POST   /v1/proactive/signals/ack-batch     — Batch acknowledge signals
  * GET    /v1/proactive/scans                 — Recent scan history (diagnostics)
+ * GET    /v1/proactive/runtime-signals       — Recent runtime signal history
  * GET    /v1/proactive/stats                 — Summary stats
  *
  * @module routes/proactive
@@ -600,6 +601,28 @@ export function createProactiveRouter(
         const message = error instanceof Error ? error.message : String(error);
         logSecurityEvent("error", "proactive-scans-failed", { agentId: agent.id, error: message });
         res.status(500).json({ error: "Failed to get scan history." });
+      }
+    },
+  );
+
+  // -------------------------------------------------------
+  //  GET /v1/proactive/runtime-signals
+  // -------------------------------------------------------
+  router.get(
+    "/proactive/runtime-signals",
+    authMiddleware,
+    registeredMiddleware,
+    async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+      const agent = req.agent!;
+      const limit = Math.min(Math.max(parseInt(String(req.query.limit ?? "20"), 10) || 20, 1), 100);
+
+      try {
+        const signals = await proactiveScheduler.getRuntimeSignalHistory(agent.id, limit);
+        res.json({ signals, limit });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        logSecurityEvent("error", "proactive-runtime-signals-failed", { agentId: agent.id, error: message });
+        res.status(500).json({ error: "Failed to get runtime signal history." });
       }
     },
   );

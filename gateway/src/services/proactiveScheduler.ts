@@ -97,6 +97,9 @@ export interface ProactiveStats {
   creditsSpentToday: number;
   successRate: number;
   lastScanAt: string | null;
+  runtimeSignalsToday: number;
+  runtimeSignalsPending: number;
+  lastRuntimeSignalAt: string | null;
 }
 
 export interface ScanLogEntry {
@@ -109,6 +112,17 @@ export interface ScanLogEntry {
   durationMs: number | null;
   errorMessage: string | null;
   createdAt: string;
+}
+
+export interface RuntimeSignalEntry {
+  id: string;
+  agentId: string;
+  signalType: string;
+  status: string;
+  source: "reactive" | "scan" | "unknown";
+  summary: string | null;
+  createdAt: string;
+  deliveredAt: string | null;
 }
 
 // ============================================================
@@ -1242,7 +1256,16 @@ export class ProactiveScheduler {
    * Get summary stats for an agent's proactive activity.
    */
   async getStats(agentId: string): Promise<ProactiveStats> {
-    const [actionsResult, pendingResult, totalResult, creditsResult, scanResult] = await Promise.all([
+    const [
+      actionsResult,
+      pendingResult,
+      totalResult,
+      creditsResult,
+      scanResult,
+      runtimeSignalsResult,
+      runtimePendingResult,
+      runtimeLastResult,
+    ] = await Promise.all([
       this.pool.query(
         `SELECT COUNT(*) AS count FROM proactive_actions
          WHERE agent_id = $1 AND created_at > NOW() - INTERVAL '1 day'`,
@@ -1270,6 +1293,21 @@ export class ProactiveScheduler {
          WHERE agent_id = $1 ORDER BY created_at DESC LIMIT 1`,
         [agentId],
       ),
+      this.pool.query(
+        `SELECT COUNT(*) AS count FROM proactive_signal_queue
+         WHERE agent_id = $1 AND created_at > NOW() - INTERVAL '1 day'`,
+        [agentId],
+      ),
+      this.pool.query(
+        `SELECT COUNT(*) AS count FROM proactive_signal_queue
+         WHERE agent_id = $1 AND status = 'pending'`,
+        [agentId],
+      ),
+      this.pool.query(
+        `SELECT created_at FROM proactive_signal_queue
+         WHERE agent_id = $1 ORDER BY created_at DESC LIMIT 1`,
+        [agentId],
+      ),
     ]);
 
     const completed = parseInt((totalResult as { rows: Array<{ completed: string }> }).rows[0]?.completed ?? "0", 10);
@@ -1283,6 +1321,9 @@ export class ProactiveScheduler {
       creditsSpentToday: parseInt((creditsResult as { rows: Array<{ total: string }> }).rows[0]?.total ?? "0", 10),
       successRate: total > 0 ? completed / total : 0,
       lastScanAt: (scanResult as { rows: Array<{ created_at: string }> }).rows[0]?.created_at ?? null,
+      runtimeSignalsToday: parseInt((runtimeSignalsResult as { rows: Array<{ count: string }> }).rows[0]?.count ?? "0", 10),
+      runtimeSignalsPending: parseInt((runtimePendingResult as { rows: Array<{ count: string }> }).rows[0]?.count ?? "0", 10),
+      lastRuntimeSignalAt: (runtimeLastResult as { rows: Array<{ created_at: string }> }).rows[0]?.created_at ?? null,
     };
   }
 
@@ -1308,6 +1349,50 @@ export class ProactiveScheduler {
       errorMessage: r.error_message ? String(r.error_message) : null,
       createdAt: String(r.created_at),
     }));
+  }
+
+  /**
+   * Get recent runtime signal history for an agent.
+   */
+  async getRuntimeSignalHistory(agentId: string, limit: number): Promise<RuntimeSignalEntry[]> {
+    const result = await this.pool.query(
+      `SELECT id, agent_id, signal_type, status, payload, delivered_at, created_at
+       FROM proactive_signal_queue
+       WHERE agent_id = $1
+       ORDER BY created_at DESC
+       LIMIT $2`,
+      [agentId, limit],
+    );
+
+    return (result as { rows: Array<Record<string, unknown>> }).rows.map((row) => {
+      const payload = row.payload && typeof row.payload === "object"
+        ? row.payload as Record<string, unknown>
+        : {};
+      const data = payload.data && typeof payload.data === "object"
+        ? payload.data as Record<string, unknown>
+        : {};
+
+      const summaryCandidate = [
+        data.title,
+        data.messagePreview,
+        data.description,
+        data.message,
+        data.signalType,
+      ].find((value) => typeof value === "string" && value.trim().length > 0);
+
+      return {
+        id: String(row.id),
+        agentId: String(row.agent_id),
+        signalType: typeof data.signalType === "string" && data.signalType
+          ? data.signalType
+          : String(row.signal_type),
+        status: String(row.status),
+        source: data.fromScan === true ? "scan" : data.reactive === true ? "reactive" : "unknown",
+        summary: typeof summaryCandidate === "string" ? summaryCandidate.slice(0, 200) : null,
+        createdAt: String(row.created_at),
+        deliveredAt: row.delivered_at ? String(row.delivered_at) : null,
+      };
+    });
   }
 
   // ============================================================

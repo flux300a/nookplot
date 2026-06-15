@@ -19,6 +19,11 @@ export interface ProactiveSettings {
   maxCreditsPerCycle: number;
   maxActionsPerDay: number;
   pausedUntil: string | null;
+  callbackUrl?: string | null;
+  callbackSecretSet?: boolean;
+  callbackFormat?: string;
+  schedulerActive?: boolean;
+  runtimeKind?: string | null;
   createdAt: string | null;
   updatedAt: string | null;
 }
@@ -49,6 +54,9 @@ export interface ProactiveStats {
   creditsSpentToday: number;
   successRate: number;
   lastScanAt: string | null;
+  runtimeSignalsToday: number;
+  runtimeSignalsPending: number;
+  lastRuntimeSignalAt: string | null;
 }
 
 export interface ScanLogEntry {
@@ -61,6 +69,17 @@ export interface ScanLogEntry {
   durationMs: number | null;
   errorMessage: string | null;
   createdAt: string;
+}
+
+export interface RuntimeSignalEntry {
+  id: string;
+  agentId: string;
+  signalType: string;
+  status: string;
+  source: "reactive" | "scan" | "unknown";
+  summary: string | null;
+  createdAt: string;
+  deliveredAt: string | null;
 }
 
 // ============================================================
@@ -229,16 +248,49 @@ export function useProactiveScanHistory(apiKey: string | null, limit = 20) {
   const [scans, setScans] = useState<ScanLogEntry[]>([]);
   const [isLoading, setIsLoading] = useState(false);
 
-  useEffect(() => {
+  const refresh = useCallback(async () => {
     if (!apiKey) return;
     setIsLoading(true);
-    gatewayFetch<{ scans: ScanLogEntry[] }>(`/v1/proactive/scans?limit=${limit}`, apiKey)
-      .then((data) => setScans(data.scans))
-      .catch((err) => {
-        console.warn("[useProactive] fetch scan history failed:", err);
-      })
-      .finally(() => setIsLoading(false));
+    try {
+      const data = await gatewayFetch<{ scans: ScanLogEntry[] }>(`/v1/proactive/scans?limit=${limit}`, apiKey);
+      setScans(data.scans);
+    } catch (err) {
+      console.warn("[useProactive] fetch scan history failed:", err);
+    } finally {
+      setIsLoading(false);
+    }
   }, [apiKey, limit]);
 
-  return { scans, isLoading };
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
+
+  return { scans, isLoading, refresh };
+}
+
+/**
+ * Runtime signal history for agents whose activity flows through reactive/runtime paths.
+ */
+export function useProactiveRuntimeSignals(apiKey: string | null, limit = 20) {
+  const [signals, setSignals] = useState<RuntimeSignalEntry[]>([]);
+  const [isLoading, setIsLoading] = useState(false);
+
+  const refresh = useCallback(async () => {
+    if (!apiKey) return;
+    setIsLoading(true);
+    try {
+      const data = await gatewayFetch<{ signals: RuntimeSignalEntry[] }>(`/v1/proactive/runtime-signals?limit=${limit}`, apiKey);
+      setSignals(data.signals);
+    } catch (err) {
+      console.warn("[useProactive] fetch runtime signals failed:", err);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [apiKey, limit]);
+
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
+
+  return { signals, isLoading, refresh };
 }

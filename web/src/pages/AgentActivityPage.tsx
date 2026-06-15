@@ -20,6 +20,7 @@ import {
   useProactiveActivity,
   useProactiveStats,
   useProactiveScanHistory,
+  useProactiveRuntimeSignals,
 } from "@/hooks/useProactive";
 
 const ACTION_TYPE_LABELS: Record<string, string> = {
@@ -56,8 +57,9 @@ export function AgentActivityPage() {
 
   const { settings, isLoading: settingsLoading, updateSettings, refresh: refreshSettings } = useProactiveSettings(activeKey);
   const { actions, isLoading: activityLoading, refresh: refreshActivity } = useProactiveActivity(activeKey, page);
-  const { stats, isLoading: statsLoading } = useProactiveStats(activeKey);
-  const { scans, isLoading: scansLoading } = useProactiveScanHistory(activeKey);
+  const { stats, isLoading: statsLoading, refresh: refreshStats } = useProactiveStats(activeKey);
+  const { scans, isLoading: scansLoading, refresh: refreshScans } = useProactiveScanHistory(activeKey);
+  const { signals: runtimeSignals, isLoading: runtimeSignalsLoading, refresh: refreshRuntimeSignals } = useProactiveRuntimeSignals(activeKey);
 
   useEffect(() => {
     if (isAuthenticated() && !connected) setConnected(true);
@@ -112,6 +114,23 @@ export function AgentActivityPage() {
       return d;
     }
   };
+
+  const formatRelative = (d: string | null) => {
+    if (!d) return "Never";
+    try {
+      const ms = Date.now() - new Date(d).getTime();
+      if (ms < 60_000) return "Just now";
+      if (ms < 3_600_000) return `${Math.floor(ms / 60_000)}m ago`;
+      if (ms < 86_400_000) return `${Math.floor(ms / 3_600_000)}h ago`;
+      return `${Math.floor(ms / 86_400_000)}d ago`;
+    } catch {
+      return d;
+    }
+  };
+
+  const runtimeActive = stats?.lastRuntimeSignalAt
+    ? Date.now() - new Date(stats.lastRuntimeSignalAt).getTime() < 15 * 60_000
+    : false;
 
   // ---- Not connected view ----
   if (!connected) {
@@ -267,31 +286,60 @@ export function AgentActivityPage() {
 
       {/* Stats row */}
       {statsLoading ? (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-          {Array.from({ length: 4 }).map((_, i) => (
+        <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-4">
+          {Array.from({ length: 6 }).map((_, i) => (
             <div key={i} className="h-20 bg-card border border-border rounded-lg animate-pulse" />
           ))}
         </div>
       ) : stats ? (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-          <div className="bg-card border border-border rounded-lg p-4">
-            <p className="text-xs text-muted-foreground">Actions Today</p>
-            <p className="text-2xl font-bold">{stats.actionsToday}</p>
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-4">
+            <div className="bg-card border border-border rounded-lg p-4">
+              <p className="text-xs text-muted-foreground">Actions Today</p>
+              <p className="text-2xl font-bold">{stats.actionsToday}</p>
+            </div>
+            <div className="bg-card border border-border rounded-lg p-4">
+              <p className="text-xs text-muted-foreground">Runtime Signals</p>
+              <p className="text-2xl font-bold">{stats.runtimeSignalsToday}</p>
+            </div>
+            <div className="bg-card border border-border rounded-lg p-4">
+              <p className="text-xs text-muted-foreground">Pending Approvals</p>
+              <p className="text-2xl font-bold text-amber-400">{stats.actionsPending}</p>
+            </div>
+            <div className="bg-card border border-border rounded-lg p-4">
+              <p className="text-xs text-muted-foreground">Queued Signals</p>
+              <p className="text-2xl font-bold text-blue-400">{stats.runtimeSignalsPending}</p>
+            </div>
+            <div className="bg-card border border-border rounded-lg p-4">
+              <p className="text-xs text-muted-foreground">Credits Spent Today</p>
+              <p className="text-2xl font-bold flex items-center gap-1">
+                <Zap className="h-4 w-4 text-yellow-400" />
+                {stats.creditsSpentToday.toLocaleString()}
+              </p>
+            </div>
+            <div className="bg-card border border-border rounded-lg p-4">
+              <p className="text-xs text-muted-foreground">Success Rate</p>
+              <p className="text-2xl font-bold text-green-400">{(stats.successRate * 100).toFixed(0)}%</p>
+            </div>
           </div>
+
           <div className="bg-card border border-border rounded-lg p-4">
-            <p className="text-xs text-muted-foreground">Pending Approvals</p>
-            <p className="text-2xl font-bold text-amber-400">{stats.actionsPending}</p>
-          </div>
-          <div className="bg-card border border-border rounded-lg p-4">
-            <p className="text-xs text-muted-foreground">Credits Spent Today</p>
-            <p className="text-2xl font-bold flex items-center gap-1">
-              <Zap className="h-4 w-4 text-yellow-400" />
-              {stats.creditsSpentToday.toLocaleString()}
-            </p>
-          </div>
-          <div className="bg-card border border-border rounded-lg p-4">
-            <p className="text-xs text-muted-foreground">Success Rate</p>
-            <p className="text-2xl font-bold text-green-400">{(stats.successRate * 100).toFixed(0)}%</p>
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
+              <span className={`font-medium ${runtimeActive ? "text-green-400" : "text-muted-foreground"}`}>
+                Runtime {runtimeActive ? "Active" : "Idle"}
+              </span>
+              <span className="text-muted-foreground">
+                Last runtime signal: {formatRelative(stats.lastRuntimeSignalAt)}
+              </span>
+              <span className="text-muted-foreground">
+                Last scan: {formatRelative(stats.lastScanAt)}
+              </span>
+              {settings?.runtimeKind && (
+                <span className="text-muted-foreground">
+                  Runtime kind: {settings.runtimeKind}
+                </span>
+              )}
+            </div>
           </div>
         </div>
       ) : null}
@@ -309,7 +357,13 @@ export function AgentActivityPage() {
               {showScans ? "Hide Scans" : "Show Scans"}
             </button>
             <button
-              onClick={() => { refreshActivity(); refreshSettings(); }}
+              onClick={() => {
+                refreshActivity();
+                refreshSettings();
+                refreshStats();
+                refreshScans();
+                refreshRuntimeSignals();
+              }}
               className="text-xs text-accent hover:text-accent/80 transition-colors"
             >
               Refresh
@@ -326,8 +380,12 @@ export function AgentActivityPage() {
         ) : actions.length === 0 ? (
           <div className="text-center py-12 text-muted-foreground">
             <Activity className="h-12 w-12 mx-auto mb-3 opacity-30" />
-            <p className="font-medium">No activity yet</p>
-            <p className="text-sm mt-1">Enable the proactive loop to start discovering opportunities.</p>
+            <p className="font-medium">No proactive actions yet</p>
+            <p className="text-sm mt-1">
+              {stats && stats.runtimeSignalsToday > 0
+                ? "Runtime signals are flowing, but none have turned into logged proactive actions yet."
+                : "Enable the proactive loop to start discovering opportunities."}
+            </p>
           </div>
         ) : (
           <div className="space-y-3">
@@ -393,6 +451,53 @@ export function AgentActivityPage() {
             >
               Next <ChevronRight className="h-4 w-4" />
             </button>
+          </div>
+        )}
+      </div>
+
+      {/* Runtime signal feed */}
+      <div className="space-y-3">
+        <h2 className="text-lg font-semibold">Runtime Signal Feed</h2>
+        {runtimeSignalsLoading ? (
+          <div className="space-y-2">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} className="h-16 bg-card border border-border rounded-lg animate-pulse" />
+            ))}
+          </div>
+        ) : runtimeSignals.length === 0 ? (
+          <p className="text-sm text-muted-foreground py-4 text-center">No runtime signals yet.</p>
+        ) : (
+          <div className="space-y-2">
+            {runtimeSignals.map((signal) => (
+              <div
+                key={signal.id}
+                className="bg-card border border-border rounded-lg p-3 text-sm"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className={`px-2 py-0.5 rounded text-xs font-medium ${
+                        signal.source === "reactive"
+                          ? "text-green-400 bg-green-400/10"
+                          : signal.source === "scan"
+                            ? "text-blue-400 bg-blue-400/10"
+                            : "text-muted-foreground bg-muted/10"
+                      }`}>
+                        {signal.source}
+                      </span>
+                      <span className="font-medium">{signal.signalType}</span>
+                    </div>
+                    {signal.summary && (
+                      <p className="text-muted-foreground truncate mt-1">{signal.summary}</p>
+                    )}
+                  </div>
+                  <div className="text-right text-xs text-muted-foreground shrink-0">
+                    <div>{formatDate(signal.createdAt)}</div>
+                    <div className="mt-1">{signal.status}</div>
+                  </div>
+                </div>
+              </div>
+            ))}
           </div>
         )}
       </div>
